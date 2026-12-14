@@ -1,0 +1,155 @@
+# System Architecture
+
+## 1. Architecture style
+
+Use a **modular monolith** for the primary Node.js backend. Split the Python model-serving API only where independent deployment, model dependencies or compute requirements justify it. Do not create microservices for every module.
+
+## 2. Logical architecture
+
+```mermaid
+flowchart TB
+  U[User Browser / Mobile Web] --> FE[Next.js Frontend]
+  A[Admin Browser] --> FE
+  FE -->|Clerk session token| API[NestJS API]
+  API --> AUTH[Auth and RBAC]
+  AUTH --> MOD[Domain Modules]
+  MOD --> DB[(PostgreSQL / Prisma)]
+  MOD --> REDIS[(Redis Cache)]
+  MOD --> Q[BullMQ Jobs]
+  Q --> SYNC[Provider Sync Workers]
+  SYNC --> ADAPTERS[Market Data Provider Adapters]
+  ADAPTERS --> FIN[Finnhub / Groww / Other Approved Providers]
+  SYNC --> DB
+  API --> WS[WebSocket Gateway]
+  WS --> FE
+  MOD --> AI[AI Orchestration Module]
+  AI --> RAG[Retrieval and Context Builder]
+  RAG --> DB
+  AI --> LLM[LLM Provider Adapter]
+  AI --> ML[Python FastAPI Model Service]
+  ML --> DB
+  Q --> ALERT[Deterministic Target Alert Evaluator]
+  ALERT --> NOTIF[In-App / Optional Email / Browser Delivery]
+  NOTIF --> DB
+  NOTIF --> WS
+```
+
+## 3. Frontend modules
+
+- Public landing and marketing pages.
+- Auth pages (Clerk).
+- User dashboard.
+- Market explorer and dynamic category pages.
+- Instrument analysis workspace.
+- AI assistant and conversation history.
+- Watchlists and saved analyses.
+- News and research.
+- Screener.
+- Target-alert management.
+- Admin provider management.
+- Admin instrument import and management.
+- Admin categories and audit logs.
+
+Use shared components and one application shell. Route-level pages should compose reusable components rather than copy/paste layouts.
+
+## 4. Backend modules
+
+| Module | Responsibility |
+|---|---|
+| auth | Clerk token verification, session context and RBAC. |
+| users | User profile and preferences. |
+| providers | Provider registry, encrypted configuration, health and capability metadata. |
+| instruments | Canonical instruments, provider symbols, categories and visibility. |
+| market-data | Quote/candle normalization, caching, freshness and history. |
+| technical-analysis | Indicator calculations and snapshots. |
+| predictions | Model invocation, prediction records and evaluation metadata. |
+| ai-chat | Conversation ownership, tool routing, prompt/context orchestration. |
+| research | News, company information and sentiment. |
+| watchlists | User-owned saved instruments. |
+| alerts | Target rules, deterministic evaluation and trigger events. |
+| notifications | Delivery only for eligible target-trigger events. |
+| admin | Provider, instrument and category operations; audit events. |
+| jobs | Provider polling/sync, background refresh and retention. |
+
+## 5. Provider adapter architecture
+
+Define a capability-aware interface. A provider may implement only a subset of methods.
+
+```ts
+export interface MarketDataProvider {
+  testConnection(): Promise<ProviderHealthResult>;
+  searchInstruments?(query: string, options?: SearchOptions): Promise<ProviderInstrument[]>;
+  getQuote?(symbol: string): Promise<NormalizedQuote>;
+  getQuotes?(symbols: string[]): Promise<NormalizedQuote[]>;
+  getCandles?(request: CandleRequest): Promise<NormalizedCandle[]>;
+  getProfile?(symbol: string): Promise<InstrumentProfile | null>;
+  getNews?(symbol?: string, range?: DateRange): Promise<NormalizedNews[]>;
+  getFundamentals?(symbol: string): Promise<FundamentalSnapshot | null>;
+}
+```
+
+The provider registry stores declared capabilities. The application must check capabilities before displaying or invoking a feature. Do not use fake no-op methods for unsupported provider features.
+
+## 6. Canonical data pipeline
+
+1. Admin configures and tests provider.
+2. Backend fetches provider-native records.
+3. Adapter validates and normalizes the response.
+4. Instrument mapping resolves to a canonical Instrument ID.
+5. Quote/candle is saved with source, currency, mode and timestamps.
+6. Cache is updated.
+7. Relevant consumers receive an update.
+8. Technical analysis and prediction jobs use the normalized data.
+9. Alert evaluator receives eligible quote observations separately from the AI service.
+
+Never assume symbols from different providers are identical. Use `InstrumentProviderMapping`.
+
+## 7. Data freshness model
+
+Each quote/candle must preserve:
+- `providerAsOf`: timestamp asserted by provider, when available.
+- `receivedAt`: timestamp the application received it.
+- `dataMode`: REALTIME, DELAYED, END_OF_DAY, HISTORICAL or DEMO.
+- `providerConnectionId` and external symbol.
+
+The UI must derive freshness labels from configured thresholds and provider terms. A stale quote must not be presented as LIVE.
+
+## 8. Suggested repository structure
+
+```text
+marketmind-ai/
+├── apps/
+│   ├── web/                 # Next.js frontend
+│   └── api/                 # NestJS API
+├── services/
+│   └── ml/                  # Optional FastAPI model service
+├── packages/
+│   ├── contracts/           # Shared TypeScript DTOs and schemas
+│   ├── ui/                  # Shared reusable UI components
+│   └── config/              # Shared lint/tsconfig/tailwind config
+├── prisma/
+│   ├── schema.prisma
+│   └── migrations/
+├── docs/
+├── infra/
+│   ├── docker/
+│   └── monitoring/
+├── references/
+├── docker-compose.yml
+├── .env.example
+└── README.md
+```
+
+This is a suggested monorepo. If the current repository already has a sound structure, adapt without unnecessary rewrites.
+
+## 9. Deployment topology
+
+Initial deployment can use:
+- Next.js web application.
+- NestJS API.
+- PostgreSQL managed database.
+- Redis managed cache/queue.
+- Worker process for provider sync and alert checks.
+- Optional FastAPI model service.
+
+Separate development, test and production environments. Use managed secrets or a KMS-backed encryption key in production.

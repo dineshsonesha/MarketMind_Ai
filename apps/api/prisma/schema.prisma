@@ -1,0 +1,577 @@
+// This is MarketMind AI Prisma schema
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  PREMIUM_USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum InstrumentStatus {
+  PENDING
+  ACTIVE
+  BLOCKED
+  ARCHIVED
+}
+
+enum AssetType {
+  EQUITY
+  CRYPTO
+  COMMODITY
+  INDEX
+  ETF
+  FOREX
+  OTHER
+}
+
+enum DataMode {
+  REALTIME
+  DELAYED
+  END_OF_DAY
+  HISTORICAL
+  DEMO
+}
+
+enum MarketOutlook {
+  BULLISH
+  BEARISH
+  NEUTRAL
+  UNCERTAIN
+}
+
+enum AlertDirection {
+  ABOVE
+  BELOW
+}
+
+enum AlertStatus {
+  ACTIVE
+  TRIGGERED
+  EXPIRED
+  CANCELLED
+}
+
+enum ProviderStatus {
+  ACTIVE
+  INACTIVE
+  ERROR
+  TESTING
+}
+
+enum CommunitySentiment {
+  BULLISH
+  BEARISH
+  NEUTRAL
+}
+
+enum CommunityNotificationType {
+  POST_LIKE
+  POST_COMMENT
+  COMMENT_REPLY
+  NEW_FOLLOWER
+}
+
+enum CommunityReportTarget {
+  POST
+  COMMENT
+}
+
+enum CommunityReportStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
+}
+
+model UserProfile {
+  id               String    @id @default(cuid()) @map("_id")
+  clerkId          String    @unique
+  email            String    @unique
+  name             String?
+  imageUrl         String?
+  username         String?   @unique
+  bio              String?
+  isSuspended      Boolean   @default(false)
+  suspendedAt      DateTime?
+  suspensionReason String?
+  role             Role      @default(USER)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  watchlists                     Watchlist[]
+  conversations                  AIConversation[]
+  alerts                         TargetAlert[]
+  savedAnalyses                  SavedAnalysis[]
+  communityPosts                 CommunityPost[]
+  communityComments              CommunityComment[]
+  communityLikes                 CommunityLike[]
+  communityFollows               CommunityFollow[]       @relation("CommunityFollower")
+  communityFollowers             CommunityFollow[]       @relation("CommunityFollowing")
+  communitySavedPosts            CommunitySavedPost[]
+  communityNotificationsReceived CommunityNotification[] @relation("CommunityNotificationRecipient")
+  communityNotificationsSent     CommunityNotification[] @relation("CommunityNotificationActor")
+  communityReportsFiled          CommunityReport[]       @relation("CommunityReportReporter")
+  communityReportsReviewed       CommunityReport[]       @relation("CommunityReportReviewer")
+}
+
+model MarketProvider {
+  id            String         @id @default(cuid()) @map("_id")
+  name          String
+  slug          String         @unique
+  displayName   String
+  baseUrl       String?
+  status        ProviderStatus @default(INACTIVE)
+  priority      Int            @default(100)
+  encryptedKey  String?
+  keyConfigured Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  capabilities ProviderCapability[]
+  instruments  InstrumentProviderMapping[]
+  usageLogs    ProviderUsage[]
+  healthChecks ProviderHealthCheck[]
+}
+
+model ProviderCapability {
+  id         String  @id @default(cuid()) @map("_id")
+  providerId String
+  capability String
+  supported  Boolean @default(false)
+
+  provider MarketProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, capability])
+}
+
+model ProviderHealthCheck {
+  id           String   @id @default(cuid()) @map("_id")
+  providerId   String
+  status       String
+  responseTime Int?
+  errorMessage String?
+  checkedAt    DateTime @default(now())
+
+  provider MarketProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([providerId, checkedAt])
+}
+
+model ProviderUsage {
+  id         String   @id @default(cuid()) @map("_id")
+  providerId String
+  endpoint   String
+  statusCode Int
+  latencyMs  Int?
+  usedAt     DateTime @default(now())
+
+  provider MarketProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([providerId, usedAt])
+}
+
+model InstrumentCategory {
+  id          String   @id @default(cuid()) @map("_id")
+  name        String
+  slug        String   @unique
+  description String?
+  iconKey     String?
+  sortOrder   Int      @default(0)
+  isVisible   Boolean  @default(true)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  instruments InstrumentCategoryMapping[]
+}
+
+model Instrument {
+  id          String           @id @default(cuid()) @map("_id")
+  name        String
+  symbol      String
+  exchange    String?
+  country     String?
+  currency    String           @default("USD")
+  assetType   AssetType        @default(EQUITY)
+  status      InstrumentStatus @default(PENDING)
+  description String?
+  logoUrl     String?
+  sector      String?
+  industry    String?
+  marketCap   Float?
+  isin        String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  categories     InstrumentCategoryMapping[]
+  providerMaps   InstrumentProviderMapping[]
+  quotes         MarketQuote[]
+  candles        HistoricalCandle[]
+  predictions    Prediction[]
+  news           InstrumentNews[]
+  watchlistItems WatchlistItem[]
+  alerts         TargetAlert[]
+  conversations  AIConversation[]
+
+  @@unique([symbol, exchange])
+  @@index([symbol])
+  @@index([status])
+}
+
+model InstrumentCategoryMapping {
+  id           String @id @default(cuid()) @map("_id")
+  instrumentId String
+  categoryId   String
+
+  instrument Instrument         @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+  category   InstrumentCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([instrumentId, categoryId])
+}
+
+model InstrumentProviderMapping {
+  id               String    @id @default(cuid()) @map("_id")
+  instrumentId     String
+  providerId       String
+  providerSymbol   String
+  providerExchange String?
+  isin             String?
+  isActive         Boolean   @default(true)
+  lastSyncedAt     DateTime?
+  createdAt        DateTime  @default(now())
+
+  instrument Instrument     @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+  provider   MarketProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, providerSymbol, providerExchange])
+  @@index([instrumentId])
+}
+
+model MarketQuote {
+  id            String    @id @default(cuid()) @map("_id")
+  instrumentId  String
+  providerId    String
+  price         Float
+  open          Float?
+  high          Float?
+  low           Float?
+  previousClose Float?
+  volume        Float?
+  changeAmount  Float?
+  changePercent Float?
+  dataMode      DataMode  @default(DEMO)
+  providerAsOf  DateTime?
+  receivedAt    DateTime  @default(now())
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@index([instrumentId, receivedAt])
+}
+
+model HistoricalCandle {
+  id           String   @id @default(cuid()) @map("_id")
+  instrumentId String
+  providerId   String
+  interval     String
+  timestamp    DateTime
+  open         Float
+  high         Float
+  low          Float
+  close        Float
+  volume       Float?
+  dataMode     DataMode @default(HISTORICAL)
+  createdAt    DateTime @default(now())
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@unique([instrumentId, providerId, interval, timestamp])
+  @@index([instrumentId, interval, timestamp])
+}
+
+model Prediction {
+  id              String        @id @default(cuid()) @map("_id")
+  instrumentId    String
+  modelVersion    String
+  horizon         String
+  outlook         MarketOutlook @default(UNCERTAIN)
+  confidence      Float?
+  trendStrength   Float?
+  volatility      String?
+  explanation     String?
+  positiveFactors String[]
+  negativeFactors String[]
+  riskFactors     String[]
+  dataAsOf        DateTime
+  expiresAt       DateTime?
+  isValid         Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@index([instrumentId, createdAt])
+}
+
+model Watchlist {
+  id        String   @id @default(cuid()) @map("_id")
+  userId    String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  UserProfile     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items WatchlistItem[]
+
+  @@index([userId])
+}
+
+model WatchlistItem {
+  id           String   @id @default(cuid()) @map("_id")
+  watchlistId  String
+  instrumentId String
+  addedAt      DateTime @default(now())
+
+  watchlist  Watchlist  @relation(fields: [watchlistId], references: [id], onDelete: Cascade)
+  instrument Instrument @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@unique([watchlistId, instrumentId])
+}
+
+model AIConversation {
+  id           String   @id @default(cuid()) @map("_id")
+  userId       String
+  instrumentId String?
+  title        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user       UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  instrument Instrument? @relation(fields: [instrumentId], references: [id], onDelete: SetNull)
+  messages   AIMessage[]
+
+  @@index([userId])
+}
+
+model AIMessage {
+  id             String   @id @default(cuid()) @map("_id")
+  conversationId String
+  role           String
+  content        String
+  sources        Json?
+  createdAt      DateTime @default(now())
+
+  conversation AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+}
+
+model NewsArticle {
+  id          String   @id @default(cuid()) @map("_id")
+  headline    String
+  summary     String?
+  source      String?
+  sourceUrl   String?
+  publishedAt DateTime
+  sentiment   String?
+  createdAt   DateTime @default(now())
+
+  instrumentLinks InstrumentNews[]
+}
+
+model InstrumentNews {
+  id           String @id @default(cuid()) @map("_id")
+  instrumentId String
+  articleId    String
+
+  instrument Instrument  @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+  article    NewsArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([instrumentId, articleId])
+}
+
+model TargetAlert {
+  id           String         @id @default(cuid()) @map("_id")
+  userId       String
+  instrumentId String
+  targetPrice  Float
+  direction    AlertDirection
+  status       AlertStatus    @default(ACTIVE)
+  note         String?
+  triggeredAt  DateTime?
+  triggeredAt2 DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  user       UserProfile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  instrument Instrument   @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+  events     AlertEvent[]
+
+  @@index([userId])
+  @@index([instrumentId, status])
+}
+
+model AlertEvent {
+  id             String   @id @default(cuid()) @map("_id")
+  alertId        String
+  priceAtTrigger Float
+  triggeredAt    DateTime @default(now())
+  dataMode       DataMode
+
+  alert TargetAlert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+}
+
+model SavedAnalysis {
+  id           String   @id @default(cuid()) @map("_id")
+  userId       String
+  instrumentId String?
+  title        String
+  notes        String?
+  chartConfig  Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AdminAuditLog {
+  id         String   @id @default(cuid()) @map("_id")
+  actorId    String
+  actorEmail String
+  action     String
+  targetType String?
+  targetId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId])
+  @@index([createdAt])
+}
+
+model CommunityPost {
+  id        String             @id @default(cuid()) @map("_id")
+  authorId  String
+  title     String?
+  content   String
+  symbol    String?
+  category  String?
+  sentiment CommunitySentiment @default(NEUTRAL)
+  hashtags  String[]           @default([])
+  imageUrl  String?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  author        UserProfile             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  likes         CommunityLike[]
+  comments      CommunityComment[]
+  savedBy       CommunitySavedPost[]
+  notifications CommunityNotification[]
+
+  @@index([createdAt, id])
+  @@index([symbol, createdAt])
+  @@index([authorId, createdAt])
+  @@index([sentiment, createdAt])
+}
+
+model CommunityComment {
+  id        String   @id @default(cuid()) @map("_id")
+  postId    String
+  authorId  String
+  parentId  String?
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  post          CommunityPost           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author        UserProfile             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent        CommunityComment?       @relation("CommunityCommentReplies", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  replies       CommunityComment[]      @relation("CommunityCommentReplies")
+  notifications CommunityNotification[]
+
+  @@index([postId, parentId, createdAt])
+  @@index([authorId, createdAt])
+}
+
+model CommunityLike {
+  id        String   @id @default(cuid()) @map("_id")
+  postId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  post CommunityPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user UserProfile   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@index([userId, createdAt])
+}
+
+model CommunityFollow {
+  id         String   @id @default(cuid()) @map("_id")
+  followerId String
+  followedId String
+  createdAt  DateTime @default(now())
+
+  follower UserProfile @relation("CommunityFollower", fields: [followerId], references: [id], onDelete: Cascade)
+  followed UserProfile @relation("CommunityFollowing", fields: [followedId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followedId])
+  @@index([followedId, createdAt])
+}
+
+model CommunitySavedPost {
+  id        String   @id @default(cuid()) @map("_id")
+  postId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  post CommunityPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user UserProfile   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@index([userId, createdAt])
+}
+
+model CommunityNotification {
+  id          String                    @id @default(cuid()) @map("_id")
+  recipientId String
+  actorId     String?
+  postId      String?
+  commentId   String?
+  type        CommunityNotificationType
+  dedupeKey   String?                   @unique
+  readAt      DateTime?
+  createdAt   DateTime                  @default(now())
+
+  recipient UserProfile       @relation("CommunityNotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor     UserProfile?      @relation("CommunityNotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  post      CommunityPost?    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  comment   CommunityComment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, readAt, createdAt])
+}
+
+model CommunityReport {
+  id            String                @id @default(cuid()) @map("_id")
+  reporterId    String
+  targetType    CommunityReportTarget
+  targetId      String
+  reason        String
+  details       String?
+  status        CommunityReportStatus @default(OPEN)
+  moderatorId   String?
+  moderatorNote String?
+  createdAt     DateTime              @default(now())
+  reviewedAt    DateTime?
+
+  reporter  UserProfile  @relation("CommunityReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  moderator UserProfile? @relation("CommunityReportReviewer", fields: [moderatorId], references: [id], onDelete: SetNull)
+
+  @@unique([reporterId, targetType, targetId])
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+}
